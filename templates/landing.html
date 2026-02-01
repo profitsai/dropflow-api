@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <title>DropFlow - Automate Your Dropshipping Business</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="DropFlow automates Amazon to eBay dropshipping. Scrape products, list instantly, sync prices automatically." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#f0f9ff',
+              100: '#e0f2fe',
+              200: '#bae6fd',
+              300: '#7dd3fc',
+              400: '#38bdf8',
+              500: '#0ea5e9',
+              600: '#0284c7',
+              700: '#0369a1',
+              800: '#075985',
+              900: '#0c4a6e',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <link rel="icon" href="/static/favicon.ico" />
+</head>
+<body class="bg-zinc-950 text-white min-h-screen">
+  <div id="root"></div>
+  
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+    
+    // Auth Modal Component
+    function AuthModal({ isOpen, onClose, onSuccess }) {
+      const [mode, setMode] = useState('login');
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [name, setName] = useState('');
+      const [error, setError] = useState('');
+      const [loading, setLoading] = useState(false);
+      
+      if (!isOpen) return null;
+      
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError('');
+        setLoading(true);
+        
+        try {
+          const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/signup';
+          const body = mode === 'login' 
+            ? { email, password }
+            : { email, password, name };
+          
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            credentials: 'include'
+          });
+          
+          const data = await res.json();
+          
+          if (!res.ok) {
+            throw new Error(data.error || 'Something went wrong');
+          }
+          
+          localStorage.setItem('token', data.token);
+          localStorage.setItem('user', JSON.stringify(data.user));
+          onSuccess(data.user);
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setLoading(false);
+        }
+      };
+      
+      return (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-zinc-900 rounded-2xl p-8 w-full max-w-md border border-zinc-800 shadow-2xl">
+            <div className="flex justify-between items-center mb-6">
+              <h2 className="text-2xl font-bold">
+                {mode === 'login' ? 'Welcome back' : 'Create account'}
+              </h2>
+              <button onClick={onClose} className="text-zinc-400 hover:text-white text-2xl">&times;</button>
+            </div>
+            
+            {error && (
+              <div className="bg-red-500/10 border border-red-500/30 text-red-400 px-4 py-3 rounded-lg mb-4">
+                {error}
+              </div>
+            )}
+            
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {mode === 'signup' && (
+                <div>
+                  <label className="block text-sm font-medium text-zinc-400 mb-1">Name</label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="w-full px-4 py-3 bg-zinc-800 border border-zinc-700 rounded-xl focus:border-brand-500 focus:outline-none"
+                    placeholder="Your name"
+                  />
+                </div>
+              )}
+              
+              <div>
+                <label className="block text-sm font-medium text-zinc-400 mb-1">Email</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-4 py-3 bg-zinc-800 border border-zinc-700 rounded-xl focus:border-brand-500 focus:outline-none"
+                  placeholder="you@example.com"
+                  required
+                />
+              </div>
+              
+              <div>
+                <label className="block text-sm font-medium text-zinc-400 mb-1">Password</label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-4 py-3 bg-zinc-800 border border-zinc-700 rounded-xl focus:border-brand-500 focus:outline-none"
+                  placeholder="••••••••"
+                  required
+                  minLength={6}
+                />
+              </div>
+              
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 bg-gradient-to-r from-brand-600 to-blue-600 hover:from-brand-500 hover:to-blue-500 rounded-xl font-semibold transition disabled:opacity-50"
+              >
+                {loading ? 'Please wait...' : (mode === 'login' ? 'Sign In' : 'Create Account')}
+              </button>
+            </form>
+            
+            <div className="mt-6 text-center text-zinc-400">
+              {mode === 'login' ? (
+                <p>Don't have an account? <button onClick={() => setMode('signup')} className="text-brand-400 hover:underline">Sign up</button></p>
+              ) : (
+                <p>Already have an account? <button onClick={() => setMode('login')} className="text-brand-400 hover:underline">Sign in</button></p>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    
+    // Feature Card
+    function FeatureCard({ icon, title, description }) {
+      return (
+        <div className="bg-zinc-900/50 border border-zinc-800 rounded-2xl p-6 hover:border-zinc-700 transition">
+          <div className="text-4xl mb-4">{icon}</div>
+          <h3 className="text-xl font-semibold mb-2">{title}</h3>
+          <p className="text-zinc-400">{description}</p>
+        </div>
+      );
+    }
+    
+    // Main App
+    function App() {
+      const [user, setUser] = useState(null);
+      const [showAuth, setShowAuth] = useState(false);
+      
+      useEffect(() => {
+        // Check for existing user
+        const savedUser = localStorage.getItem('user');
+        if (savedUser) {
+          setUser(JSON.parse(savedUser));
+        }
+      }, []);
+      
+      const handleLogout = () => {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        setUser(null);
+        fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+      };
+      
+      const goToDashboard = () => {
+        window.location.href = '/dashboard';
+      };
+      
+      return (
+        <div className="min-h-screen">
+          {/* Navigation */}
+          <nav className="border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-lg sticky top-0 z-40">
+            <div className="max-w-7xl mx-auto px-4 py-4 flex justify-between items-center">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-gradient-to-br from-brand-500 to-blue-600 rounded-xl flex items-center justify-center font-bold text-xl">
+                  Δ
+                </div>
+                <span className="text-xl font-bold">DropFlow</span>
+              </div>
+              
+              <div className="flex items-center gap-4">
+                {user ? (
+                  <>
+                    <span className="text-zinc-400">Hi, {user.name}</span>
+                    <button
+                      onClick={goToDashboard}
+                      className="px-4 py-2 bg-brand-600 hover:bg-brand-500 rounded-lg font-medium transition"
+                    >
+                      Dashboard
+                    </button>
+                    <button
+                      onClick={handleLogout}
+                      className="px-4 py-2 text-zinc-400 hover:text-white transition"
+                    >
+                      Logout
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => setShowAuth(true)}
+                      className="px-4 py-2 text-zinc-400 hover:text-white transition"
+                    >
+                      Sign In
+                    </button>
+                    <button
+                      onClick={() => setShowAuth(true)}
+                      className="px-5 py-2 bg-gradient-to-r from-brand-600 to-blue-600 hover:from-brand-500 hover:to-blue-500 rounded-lg font-medium transition"
+                    >
+                      Get Started
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </nav>
+          
+          {/* Hero Section */}
+          <section className="max-w-7xl mx-auto px-4 py-20 text-center">
+            <div className="inline-flex items-center gap-2 px-4 py-2 bg-brand-500/10 border border-brand-500/30 rounded-full text-brand-400 text-sm mb-8">
+              <span className="w-2 h-2 bg-brand-400 rounded-full animate-pulse"></span>
+              Now in Beta — Start for Free
+            </div>
+            
+            <h1 className="text-5xl md:text-7xl font-bold mb-6 bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
+              Automate Your<br/>Dropshipping Empire
+            </h1>
+            
+            <p className="text-xl text-zinc-400 max-w-2xl mx-auto mb-10">
+              Connect your eBay store, import products from Amazon, and let DropFlow handle the rest. 
+              Scrape, list, and sync prices automatically.
+            </p>
+            
+            <div className="flex flex-col sm:flex-row gap-4 justify-center">
+              <button
+                onClick={() => user ? goToDashboard() : setShowAuth(true)}
+                className="px-8 py-4 bg-gradient-to-r from-brand-600 to-blue-600 hover:from-brand-500 hover:to-blue-500 rounded-xl font-semibold text-lg transition shadow-lg shadow-brand-500/25"
+              >
+                {user ? 'Go to Dashboard' : 'Start Free Trial'}
+              </button>
+              <a
+                href="#features"
+                className="px-8 py-4 bg-zinc-800 hover:bg-zinc-700 rounded-xl font-semibold text-lg transition border border-zinc-700"
+              >
+                See How It Works
+              </a>
+            </div>
+            
+            {/* Stats */}
+            <div className="grid grid-cols-3 gap-8 max-w-3xl mx-auto mt-20">
+              <div>
+                <div className="text-4xl font-bold text-brand-400">10K+</div>
+                <div className="text-zinc-500">Products Listed</div>
+              </div>
+              <div>
+                <div className="text-4xl font-bold text-brand-400">500+</div>
+                <div className="text-zinc-500">Active Sellers</div>
+              </div>
+              <div>
+                <div className="text-4xl font-bold text-brand-400">99.9%</div>
+                <div className="text-zinc-500">Uptime</div>
+              </div>
+            </div>
+          </section>
+          
+          {/* Features Section */}
+          <section id="features" className="max-w-7xl mx-auto px-4 py-20">
+            <h2 className="text-3xl font-bold text-center mb-4">Everything You Need</h2>
+            <p className="text-zinc-400 text-center mb-12 max-w-2xl mx-auto">
+              Powerful tools to automate your dropshipping workflow from product research to fulfillment.
+            </p>
+            
+            <div className="grid md:grid-cols-3 gap-6">
+              <FeatureCard
+                icon="🔍"
+                title="Smart Product Scraping"
+                description="Extract product data from Amazon including images, specs, and pricing with a single click."
+              />
+              <FeatureCard
+                icon="📦"
+                title="Bulk Import"
+                description="Upload hundreds of product URLs at once. We'll scrape and list them all automatically."
+              />
+              <FeatureCard
+                icon="🏪"
+                title="Multi-Store Support"
+                description="Connect multiple eBay stores and manage them all from one dashboard."
+              />
+              <FeatureCard
+                icon="💰"
+                title="Smart Pricing"
+                description="Set pricing rules and markups. DropFlow calculates optimal prices automatically."
+              />
+              <FeatureCard
+                icon="🔄"
+                title="Auto Price Sync"
+                description="Prices and stock levels sync automatically. Never oversell or lose margin."
+              />
+              <FeatureCard
+                icon="📊"
+                title="Analytics Dashboard"
+                description="Track sales, profits, and inventory across all your stores in real-time."
+              />
+            </div>
+          </section>
+          
+          {/* CTA Section */}
+          <section className="max-w-4xl mx-auto px-4 py-20 text-center">
+            <div className="bg-gradient-to-br from-zinc-900 to-zinc-800 rounded-3xl p-12 border border-zinc-700">
+              <h2 className="text-3xl font-bold mb-4">Ready to Scale Your Business?</h2>
+              <p className="text-zinc-400 mb-8">
+                Join hundreds of sellers who are automating their dropshipping with DropFlow.
+              </p>
+              <button
+                onClick={() => user ? goToDashboard() : setShowAuth(true)}
+                className="px-8 py-4 bg-gradient-to-r from-brand-600 to-blue-600 hover:from-brand-500 hover:to-blue-500 rounded-xl font-semibold text-lg transition"
+              >
+                {user ? 'Go to Dashboard' : 'Get Started for Free'}
+              </button>
+            </div>
+          </section>
+          
+          {/* Footer */}
+          <footer className="border-t border-zinc-800 py-8">
+            <div className="max-w-7xl mx-auto px-4 text-center text-zinc-500 text-sm">
+              <p>© 2026 DropFlow. Built for dropshippers, by dropshippers.</p>
+            </div>
+          </footer>
+          
+          {/* Auth Modal */}
+          <AuthModal
+            isOpen={showAuth}
+            onClose={() => setShowAuth(false)}
+            onSuccess={(user) => {
+              setUser(user);
+              setShowAuth(false);
+            }}
+          />
+        </div>
+      );
+    }
+    
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

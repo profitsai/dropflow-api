@@ -1,0 +1,57 @@
+# Secrets - NEVER commit these
+.env
+.env.*
+*.pem
+*.key
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+
+# Logs
+*.log
+app.log
+logs/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Temp files
+*.tmp
+*.temp
+*.bak
+
+# Screenshots/debug files
+*.png
+*.jpg
+*.jpeg
+*.html
+!templates/*.html
+!static/*.html
+!static/app/*.html
+!static/app/**/*.jpg
+!static/app/**/*.png
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test data
+*.json
+!package.json
+
+# Local notes
+agents.md
+notes.md
+TODO.md

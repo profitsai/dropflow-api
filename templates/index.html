@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="en" class="dark"> <!-- dark by default -->
+<head>
+  <meta charset="UTF-8" />
+  <title>Dropship Control – Frontend Only</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Tailwind (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React 18 UMD + Babel (so JSX runs without a build step) -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- Icons -->
+   <!-- Favicon  (favicon.ico)-->
+    <link rel="icon" href="static/favicon.ico" />
+</head>
+<body class="bg-zinc-50 dark:bg-zinc-950">
+  <div id="root"></div>
+
+  <!-- App code -->
+  <script type="text/babel">
+    const { useEffect, useMemo, useRef, useState } = React;
+
+    // -----------------------------
+    // Theme (dark by default) + persist
+    // -----------------------------
+    function useDarkInit() {
+      const [dark, setDark] = useState(() => {
+        const saved = localStorage.getItem("darkPref");
+        return saved ? saved === "true" : true;
+      });
+      useEffect(() => {
+        const el = document.documentElement;
+        if (dark) el.classList.add("dark"); else el.classList.remove("dark");
+        localStorage.setItem("darkPref", String(dark));
+      }, [dark]);
+      return { dark, setDark };
+    }
+
+    // -----------------------------
+    // API base resolver (no user input)
+    // -----------------------------
+    function resolveDefaultApiBase() {
+      try {
+        if (location.protocol === "http:" || location.protocol === "https:") {
+          return `${location.origin}/api`;
+        }
+      } catch (_) {}
+      // Fallback when opened via file:// during dev
+      return "http://127.0.0.1:8000/api";
+    }
+
+    function useApi() {
+      const defaultBase = resolveDefaultApiBase();
+      const [baseUrl, setBaseUrl] = useState(() => localStorage.getItem("apiBase") || defaultBase);
+
+      useEffect(() => localStorage.setItem("apiBase", baseUrl), [baseUrl]);
+
+      const fetchJson = async (path, opts = {}) => {
+        const res = await fetch(`${baseUrl}${path}`, {
+          method: opts.method || "GET",
+          headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+          body: opts.body,
+          credentials: "include",
+        });
+        if (!res.ok) {
+          const text = await res.text().catch(() => "");
+          throw new Error(`HTTP ${res.status} ${res.statusText} — ${text}`);
+        }
+        const ct = res.headers.get("content-type") || "";
+        return ct.includes("application/json") ? res.json() : { ok: true };
+      };
+
+      return { baseUrl, setBaseUrl, fetchJson };
+    }
+
+    // -----------------------------
+    // UI helpers
+    // -----------------------------
+    const fmtMoney = (v) => {
+      if (v == null || v === "") return "-";
+      const n = Number(v);
+      if (!Number.isFinite(n)) return "-";
+      return `$${n.toFixed(2)}`;
+    };
+    const fmtMoneyFrom = (row, moneyKey, centsKey) => {
+      if (row && row[moneyKey] != null && row[moneyKey] !== "") {
+        return fmtMoney(row[moneyKey]);
+      }
+      if (row && row[centsKey] != null && row[centsKey] !== "") {
+        return fmtMoney(Number(row[centsKey]) / 100);
+      }
+      return "-";
+    };
+    const cx = (...xs) => xs.filter(Boolean).join(" ");
+
+    const Badge = ({ children, tone="zinc" }) => (
+      <span className={cx(
+        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
+        "ring-1 ring-inset",
+        tone==="green" && "bg-green-200/20 text-green-300 ring-green-400/30",
+        tone==="red"   && "bg-rose-200/20 text-rose-300 ring-rose-400/30",
+        tone==="amber" && "bg-amber-200/20 text-amber-300 ring-amber-400/30",
+        tone==="blue"  && "bg-blue-200/20 text-blue-300 ring-blue-400/30",
+        tone==="zinc"  && "bg-zinc-200/20 text-zinc-300 ring-zinc-400/30"
+      )}>{children}</span>
+    );
+
+    const Button = ({ children, onClick, variant="solid", tone="zinc", disabled, type="button" }) => (
+      <button
+        type={type}
+        onClick={onClick}
+        disabled={disabled}
+        className={cx(
+          "inline-flex items-center justify-center gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium shadow-sm transition",
+          "min-w-[96px]",
+          disabled && "opacity-50 cursor-not-allowed",
+          variant==="solid" && tone==="zinc" && "bg-zinc-900 text-white hover:bg-black dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white",
+          variant==="solid" && tone==="blue" && "bg-blue-600 text-white hover:bg-blue-700",
+          variant==="outline" && "border border-zinc-300 text-zinc-800 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800/60"
+        )}
+      >{children}</button>
+    );
+
+    const Card = ({ title, subtitle, action, children }) => (
+      <div className="rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex flex-col gap-2 border-b border-zinc-200 p-5 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{title}</h3>
+            {subtitle && <p className="text-xs text-zinc-500 dark:text-zinc-400">{subtitle}</p>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">{action}</div>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    );
+
+    const Input = ({ value, onChange, placeholder, type="text" }) => (
+      <input
+        type={type}
+        value={value}
+        onChange={(e)=>onChange(e.target.value)}
+        placeholder={placeholder}
+        className="w-full rounded-xl border border-zinc-300 px-3 py-2.5 text-sm outline-none focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+      />
+    );
+
+    const Textarea = ({ value, onChange, placeholder, rows=6 }) => (
+      <textarea
+        rows={rows}
+        value={value}
+        onChange={(e)=>onChange(e.target.value)}
+        placeholder={placeholder}
+        className="w-full resize-none rounded-xl border border-zinc-300 px-3 py-2.5 text-sm outline-none focus:border-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+      />
+    );
+
+    const Checkbox = ({ checked, onChange, label }) => (
+      <label className="inline-flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+        <input type="checkbox" className="rounded border-zinc-300 dark:border-zinc-600" checked={checked} onChange={(e)=>onChange(e.target.checked)} />
+        {label}
+      </label>
+    );
+
+    const Toast = ({ toast, onClose }) => (
+      <div className="fixed right-4 top-4 z-50 space-y-2">
+        {toast.map((toastItem) => (
+          <div key={toastItem.id} className="rounded-xl border border-zinc-200 bg-white/95 px-4 py-3 shadow-lg backdrop-blur dark:border-zinc-700 dark:bg-zinc-800/95">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{toastItem.title}</p>
+                {toastItem.message && <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">{toastItem.message}</p>}
+              </div>
+              <button onClick={()=>onClose(toastItem.id)} className="text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-300">✕</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+
+    // -----------------------------
+    // Sections
+    // -----------------------------
+    function Table({ columns, data, keyField="id", empty="No data" }) {
+      return (
+        <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
+          <table className="min-w-full divide-y divide-zinc-200 dark:divide-zinc-800">
+            <thead className="bg-zinc-50 dark:bg-zinc-800/60">
+              <tr>{columns.map(c => <th key={c.key} className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">{c.header}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100 bg-white dark:divide-zinc-800 dark:bg-zinc-900">
+              {data.length===0 && <tr><td className="px-3 py-6 text-sm text-zinc-500 dark:text-zinc-400" colSpan={columns.length}>{empty}</td></tr>}
+              {data.map(row => (
+                <tr key={row[keyField]} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
+                  {columns.map(c => <td key={c.key} className="px-3 py-2 text-sm text-zinc-800 dark:text-zinc-100">{c.cell ? c.cell(row) : row[c.key]}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    function ImportSection({ api, pushToast, refreshAll }) {
+        const [url, setUrl] = useState("");
+        const [loading, setLoading] = useState(false);
+        const [descriptionMode, setDescriptionMode] = useState("none");
+        const [htmlDescription, setHtmlDescription] = useState("");
+        const [aiPrompt, setAiPrompt] = useState("");
+        const [importMode, setImportMode] = useState("single");
+        const [bulkFileName, setBulkFileName] = useState("");
+        const [bulkUrls, setBulkUrls] = useState([]);
+        const [bulkProgress, setBulkProgress] = useState({ total: 0, done: 0, failed: 0, out_of_stock: 0 });
+        const [dragActive, setDragActive] = useState(false);
+
+        const parseUrlsFromText = (text) => {
+            const tokens = text.split(/\s+/).map((token) => token.trim()).filter(Boolean);
+            const urls = tokens
+                .map((token) => token.replace(/[),.;]+$/g, ""))
+                .filter((candidateUrl) => /^https?:\/\//i.test(candidateUrl));
+            return Array.from(new Set(urls));
+        };
+
+        const loadBulkFile = async (file) => {
+            if (!file) return;
+            const text = await file.text();
+            const urls = parseUrlsFromText(text);
+            setBulkFileName(file.name);
+            setBulkUrls(urls);
+        };
+
+        const clearBulk = () => {
+            setBulkFileName("");
+            setBulkUrls([]);
+            setBulkProgress({ total: 0, done: 0, failed: 0, out_of_stock: 0 });
+        };
+
+        const submit = async (e) => {
+            e.preventDefault();
+            const trimmed = url.trim();
+            const descriptionValue = (descriptionMode === "html" ? htmlDescription : descriptionMode === "prompt" ? aiPrompt : "").trim();
+
+            if (importMode === "single") {
+                if (!trimmed) return;
+                if (descriptionMode !== "none" && !descriptionValue) {
+                    pushToast({ title: "Description required", message: "Add HTML or an AI prompt, or switch to No description." });
+                    return;
+                }
+
+                setLoading(true);
+                try {
+                    await api.fetchJson("/import", {
+                        method: "POST",
+                        body: JSON.stringify({
+                            urls: [trimmed],
+                            auto_list: true,
+                            description_type: descriptionMode,
+                            description_value: descriptionValue
+                        })
+                    });
+                    pushToast({ title: "Product imported", message: trimmed });
+                    setUrl("");
+                    refreshAll();
+                } catch (err) {
+                    // err.message already includes "HTTP <code> <text> - <server body>"
+                    pushToast({ title: "Import failed", message: String(err).slice(0, 160) });
+                } finally {
+                    setLoading(false);
+                }
+                return;
+            }
+
+            if (bulkUrls.length === 0) {
+                pushToast({ title: "No links found", message: "Upload a .txt file with one Amazon link per line." });
+                return;
+            }
+            if (descriptionMode !== "none" && !descriptionValue) {
+                pushToast({ title: "Description required", message: "Add HTML or an AI prompt, or switch to No description." });
+                return;
+            }
+
+            setLoading(true);
+            setBulkProgress({ total: bulkUrls.length, done: 0, failed: 0, out_of_stock: 0 });
+            try {
+                const response = await api.fetchJson("/import", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        urls: bulkUrls,
+                        auto_list: true,
+                        description_type: descriptionMode,
+                        description_value: descriptionValue
+                    })
+                });
+                const erroredUrls = Array.isArray(response.errored_urls) ? response.errored_urls : [];
+                const failed = erroredUrls.length;
+                const done = bulkUrls.length;
+                setBulkProgress({ total: bulkUrls.length, done, failed, out_of_stock: Array.isArray(response.out_of_stock_urls) ? response.out_of_stock_urls.length : 0 });
+                const success = bulkUrls.length - (failed + (response.out_of_stock_urls?.length || 0));
+                pushToast({ title: "Bulk import finished", message: `${success} succeeded, ${failed} failed ${response.out_of_stock_urls?.length ? `, ${response.out_of_stock_urls.length} out of stock` : ""}` });
+                refreshAll();
+            } catch (err) {
+                setBulkProgress({ total: bulkUrls.length, done: bulkUrls.length, failed: bulkUrls.length, out_of_stock: bulkUrls.length });
+                pushToast({ title: "Bulk import failed", message: String(err).slice(0, 160) });
+            } finally {
+                setLoading(false);
+            }
+        };
+
+        const activeModeClasses = "bg-gradient-to-r from-blue-600 to-indigo-500 text-white shadow-sm";
+        const inactiveModeClasses = "text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100";
+
+        return (
+            <Card
+                title="Import URL"
+                subtitle="Scrape Amazon product and optionally create an eBay listing"
+                action={<span className="text-xs text-zinc-500 dark:text-zinc-400">API: auto-detected</span>}
+            >
+                <form onSubmit={submit} className="flex flex-col gap-4">
+                    <div className="rounded-2xl border border-zinc-200 bg-white/80 p-4 dark:border-zinc-800 dark:bg-zinc-900/60">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Import mode</p>
+                                <p className="text-xs text-zinc-500 dark:text-zinc-400">Single URL or a .txt file with one link per line.</p>
+                            </div>
+                            <div className="inline-flex rounded-full bg-white/80 p-1 ring-1 ring-zinc-200 shadow-sm dark:bg-zinc-800/70 dark:ring-zinc-700">
+                                <button
+                                    type="button"
+                                    onClick={() => setImportMode("single")}
+                                    className={cx(
+                                        "rounded-full px-3 py-1 text-xs font-semibold transition",
+                                        importMode === "single" ? activeModeClasses : inactiveModeClasses
+                                    )}
+                                >
+                                    Single URL
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setImportMode("file")}
+                                    className={cx(
+                                        "rounded-full px-3 py-1 text-xs font-semibold transition",
+                                        importMode === "file" ? activeModeClasses : inactiveModeClasses
+                                    )}
+                                >
+                                    Import .txt
+                                </button>
+                            </div>
+                        </div>
+
+                        {importMode === "single" ? (
+                            <div className="mt-3 flex flex-col gap-3 md:flex-row">
+                                <div className="flex-1">
+                                    <Input
+                                        value={url}
+                                        onChange={setUrl}
+                                        placeholder="https://amazon.com/dp/B0ABC12345"
+                                    />
+                                </div>
+                                <Button type="submit" tone="blue" disabled={loading || !url.trim()}>
+                                    {loading ? "Importing." : "Import"}
+                                </Button>
+                            </div>
+                        ) : (
+                            <div className="mt-3 flex flex-col gap-3">
+                                <div
+                                    className={cx(
+                                        "flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50/70 px-4 py-6 text-center text-sm text-zinc-600 transition dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-300",
+                                        dragActive && "border-blue-500 bg-blue-50/60 text-zinc-900 dark:bg-blue-900/10 dark:text-zinc-100"
+                                    )}
+                                    onDragEnter={() => setDragActive(true)}
+                                    onDragLeave={() => setDragActive(false)}
+                                    onDragOver={(e) => e.preventDefault()}
+                                    onDrop={(e) => {
+                                        e.preventDefault();
+                                        setDragActive(false);
+                                        const file = e.dataTransfer.files && e.dataTransfer.files[0];
+                                        if (file) loadBulkFile(file);
+                                    }}
+                                >
+                                    <input
+                                        id="bulk-upload"
+                                        type="file"
+                                        accept=".txt,text/plain"
+                                        className="hidden"
+                                        onChange={(e) => loadBulkFile(e.target.files && e.target.files[0])}
+                                    />
+                                    <p className="text-sm font-semibold">Drag and drop a .txt file</p>
+                                    <p className="text-xs text-zinc-500 dark:text-zinc-400">Only Amazon links are used. One per line.</p>
+                                    <label
+                                        htmlFor="bulk-upload"
+                                        className="mt-1 inline-flex cursor-pointer items-center justify-center rounded-full border border-zinc-300 px-3 py-1 text-xs font-semibold text-zinc-700 transition hover:bg-white dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                                    >
+                                        Choose file
+                                    </label>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                                    <span>{bulkFileName ? `${bulkFileName} • ${bulkUrls.length} link${bulkUrls.length === 1 ? "" : "s"}` : "No file selected"}</span>
+                                    {bulkFileName && (
+                                        <button
+                                            type="button"
+                                            onClick={clearBulk}
+                                            className="text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                                        >
+                                            Clear
+                                        </button>
+                                    )}
+                                </div>
+
+                                {bulkUrls.length > 0 && (
+                                    <div className="rounded-xl border border-zinc-200 bg-white/80 px-3 py-2 text-xs text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-300">
+                                        <span className="font-semibold">Preview:</span> {bulkUrls.slice(0, 3).join(" | ")}{bulkUrls.length > 3 ? ` +${bulkUrls.length - 3} more` : ""}
+                                    </div>
+                                )}
+
+                                <Button type="submit" tone="blue" disabled={loading || bulkUrls.length === 0}>
+                                    {loading ? `Importing ${bulkProgress.done}/${bulkProgress.total}` : `Import ${bulkUrls.length} link${bulkUrls.length === 1 ? "" : "s"}`}
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 dark:border-zinc-800 dark:bg-zinc-900/60">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Description (optional)</p>
+                                <p className="text-xs text-zinc-500 dark:text-zinc-400">Send raw HTML, an AI prompt, or nothing at all.</p>
+                            </div>
+                            <div className="inline-flex rounded-full bg-white/80 p-1 ring-1 ring-zinc-200 shadow-sm dark:bg-zinc-800/70 dark:ring-zinc-700">
+                                <button
+                                    type="button"
+                                    onClick={() => setDescriptionMode("none")}
+                                    className={cx(
+                                        "rounded-full px-3 py-1 text-xs font-semibold transition",
+                                        descriptionMode === "none" ? activeModeClasses : inactiveModeClasses
+                                    )}
+                                >
+                                    No description
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setDescriptionMode("prompt")}
+                                    className={cx(
+                                        "rounded-full px-3 py-1 text-xs font-semibold transition",
+                                        descriptionMode === "prompt" ? activeModeClasses : inactiveModeClasses
+                                    )}
+                                >
+                                    AI Prompt
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setDescriptionMode("html")}
+                                    className={cx(
+                                        "rounded-full px-3 py-1 text-xs font-semibold transition",
+                                        descriptionMode === "html" ? activeModeClasses : inactiveModeClasses
+                                    )}
+                                >
+                                    Custom HTML
+                                </button>
+                            </div>
+                        </div>
+
+                        {descriptionMode === "prompt" ? (
+                            <div className="mt-3">
+                                <div className="flex items-center justify-between">
+                                    <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">AI prompt</p>
+                                    <span className="text-xs text-zinc-400">{aiPrompt.length} chars</span>
+                                </div>
+                                <Textarea
+                                    value={aiPrompt}
+                                    onChange={setAiPrompt}
+                                    placeholder="Write a punchy HTML description with bullet points, benefits, and a friendly tone."
+                                    rows={6}
+                                />
+                                <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">We will send your prompt as `description_type: prompt`.</p>
+                            </div>
+                        ) : descriptionMode === "html" ? (
+                            <div className="mt-3">
+                                <div className="flex items-center justify-between">
+                                    <p className="text-xs font-semibold text-zinc-600 dark:text-zinc-300">HTML description</p>
+                                    <span className="text-xs text-zinc-400">{htmlDescription.length} chars</span>
+                                </div>
+                                <Textarea
+                                    value={htmlDescription}
+                                    onChange={setHtmlDescription}
+                                    placeholder="<h2>Why you'll love it</h2><ul><li>Feature one...</li></ul>"
+                                    rows={6}
+                                />
+                                <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">We will send your HTML as `description_type: html`.</p>
+                            </div>
+                        ) : (
+                            <div className="mt-3 rounded-xl border border-dashed border-zinc-300 bg-white/80 p-3 text-xs text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900/50 dark:text-zinc-400">
+                                No description will be sent. We will post `description_type: none` with an empty `description_value`.
+                            </div>
+                        )}
+                    </div>
+                </form>
+            </Card>
+        );
+    }
+
+
+    function ProductsSection({ api }) {
+      const [items, setItems] = useState([]);
+      const [q, setQ] = useState("");
+      const [loading, setLoading] = useState(true);
+      const load = async () => {
+        setLoading(true);
+        try {
+          const response = await api.fetchJson("/products");
+          setItems(response.items || []);
+        } finally { setLoading(false); }
+      };
+      useEffect(()=>{ load(); },[]);
+      const filtered = useMemo(() => {
+        return items.filter((product) => {
+          const titleText = (product.title || "").toLowerCase();
+          const urlText = (product.amazon_url || product.url || "").toLowerCase();
+          const queryText = q.toLowerCase();
+          return titleText.includes(queryText) || urlText.includes(queryText);
+        });
+      }, [items, q]);
+
+      return (
+        <Card title="Products" subtitle="Sourced from Amazon"
+          action={<div className="flex items-center gap-2"><Input value={q} onChange={setQ} placeholder="Search…" /><Button variant="outline" onClick={load}>Refresh</Button></div>}>
+          {loading ? <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p> :
+            <Table
+              columns={[
+                  { key:"title", header:"Title", cell:(row)=>
+                      <div className="truncate md:max-w-md" title={row.title}>{row.title}</div>
+                  },
+                  { key:"amazon_url", header:"Source", cell:(row)=>
+                      row.amazon_url || row.url
+                        ? <a className="underline" href={row.amazon_url || row.url} target="_blank" rel="noreferrer">Open</a>
+                        : "-"
+                  },
+                  { key:"price", header:"Amazon Price", cell:(row)=>fmtMoneyFrom(row, "price", "price_cents") },
+                  { key:"in_stock", header:"Stock", cell:(row)=> row.in_stock ? <Badge tone="green">In stock</Badge> : <Badge tone="red">Out</Badge> },
+                  { key:"last_checked_at", header:"Last Checked", cell:(row)=> new Date(row.last_checked_at).toLocaleString() },
+                ]}
+
+              data={filtered}
+              empty="No products yet"
+            />
+          }
+        </Card>
+      );
+    }
+
+    function ListingsSection({ api }) {
+      const [items, setItems] = useState([]); const [loading, setLoading] = useState(true);
+      const load = async ()=> {
+        setLoading(true);
+        try {
+          const response = await api.fetchJson("/listings");
+          setItems(response.items || []);
+        } finally { setLoading(false); }
+      };
+      useEffect(()=>{ load(); },[]);
+      const tone = (status)=> status==="active" ? "green" : status==="paused" ? "amber" : "zinc";
+      return (
+        <Card title="eBay Listings" subtitle="Synced from products" action={<Button variant="outline" onClick={load}>Refresh</Button>}>
+          {loading ? <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p> :
+            <Table
+              columns={[
+                { key:"ebay_item_id", header:"Item ID" },
+                { key:"product_id", header:"Product", cell:(row)=>"#"+row.product_id },
+                { key:"price", header:"Sell Price", cell:(row)=>fmtMoneyFrom(row, "price", "price_cents") },
+                { key:"quantity", header:"Qty" },
+                { key:"listing_status", header:"Status", cell:(row)=><Badge tone={tone(row.listing_status)}>{row.listing_status}</Badge> },
+                { key:"last_synced_at", header:"Last Synced", cell:(row)=> new Date(row.last_synced_at).toLocaleString() },
+              ]}
+              data={items}
+              empty="No listings"
+            />
+          }
+        </Card>
+      );
+    }
+
+    function OrdersSection({ api, pushToast }) {
+      const [items, setItems] = useState([]); const [loading, setLoading] = useState(true); const [status, setStatus] = useState("");
+      const load = async ()=> {
+        setLoading(true);
+        try {
+          const response = await api.fetchJson("/orders");
+          setItems(response.items || []);
+        } finally { setLoading(false); }
+      };
+      useEffect(()=>{ load(); },[]);
+      const filtered = useMemo(() => {
+        return items.filter((order) => !status || order.fulfillment_status===status);
+      }, [items, status]);
+      const place = async(id)=>{ try { await api.fetchJson(`/orders/${id}/place`, { method:"POST" }); pushToast({ title:"Order placed", message:"#"+id }); load(); } catch(e){ pushToast({ title:"Place failed", message:String(e).slice(0,160) }); } };
+      const track = async(id)=>{ try { await api.fetchJson(`/orders/${id}/refresh-tracking`, { method:"POST" }); pushToast({ title:"Tracking refreshed", message:"#"+id }); load(); } catch(e){ pushToast({ title:"Tracking failed", message:String(e).slice(0,160) }); } };
+      const tone = (status)=> status==="new"?"amber": status==="placed"?"blue": status==="shipped"?"green":"zinc";
+      return (
+        <Card title="Orders" subtitle="Pulled from eBay" action={
+          <div className="flex items-center gap-2">
+            <select value={status} onChange={(e)=>setStatus(e.target.value)} className="rounded-xl border border-zinc-300 px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100">
+              <option value="">All</option><option value="new">new</option><option value="placed">placed</option><option value="shipped">shipped</option>
+            </select>
+            <Button variant="outline" onClick={load}>Refresh</Button>
+          </div>
+        }>
+          {loading ? <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p> :
+            <Table
+              columns={[
+                { key:"id", header:"ID" },
+                { key:"ebay_order_id", header:"eBay Order" },
+                { key:"sku", header:"SKU" },
+                { key:"buyer_name", header:"Buyer" },
+                { key:"price_paid", header:"Paid", cell:(row)=>fmtMoneyFrom(row, "price_paid", "price_paid_cents") },
+                { key:"fulfillment_status", header:"Status", cell:(row)=><Badge tone={tone(row.fulfillment_status)}>{row.fulfillment_status}</Badge> },
+                { key:"amazon_order_id", header:"Amazon Order", cell:(row)=> row.amazon_order_id || "-" },
+                { key:"tracking_number", header:"Tracking", cell:(row)=> row.tracking_number || "-" },
+                { key:"last_update_at", header:"Updated", cell:(row)=> new Date(row.last_update_at).toLocaleString() },
+                { key:"actions", header:"Actions", cell:(row)=>(
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" onClick={()=>place(row.id)} disabled={row.fulfillment_status!=="new"}>Place</Button>
+                    <Button variant="outline" onClick={()=>track(row.id)} disabled={row.fulfillment_status!=="placed"}>Refresh Tracking</Button>
+                  </div>
+                )},
+              ]}
+              data={filtered}
+              empty="No orders"
+            />
+          }
+        </Card>
+      );
+    }
+
+    function JobsSection({ api, pushToast }) {
+      const [busy, setBusy] = useState(false);
+      const fire = async (path, message)=> {
+        setBusy(true);
+        try {
+          await api.fetchJson(path,{method:"POST"});
+          pushToast({ title:message, message:"Triggered" });
+        } catch (e) {
+          pushToast({ title:"Job failed", message:String(e).slice(0,160) });
+        } finally { setBusy(false); }
+      };
+      return (
+        <Card title="Jobs" subtitle="Manual triggers for schedulers">
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={()=>fire("/sync/price-stock","Price/Stock Sync")} disabled={busy}>Price/Stock Sync</Button>
+            <Button tone="blue" onClick={()=>fire("/orders/poll","Order Poll")} disabled={busy}>Poll Orders</Button>
+          </div>
+        </Card>
+      );
+    }
+
+    function EventsSection({ api }) {
+      const [items, setItems] = useState([]); const [loading, setLoading] = useState(true);
+      const load = async ()=> {
+        setLoading(true);
+        try {
+          const response = await api.fetchJson("/events");
+          setItems(response.items || []);
+        } finally { setLoading(false); }
+      };
+      useEffect(()=>{ load(); },[]);
+      return (
+        <Card title="Event Log" subtitle="Latest system actions & audit trail" action={<Button variant="outline" onClick={load}>Refresh</Button>}>
+          {loading ? <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p> :
+            <ul className="space-y-2">
+              {items.map((eventItem)=>(
+                <li key={eventItem.id} className="flex items-start gap-3">
+                  <Badge tone={eventItem.level==="ERROR"?"red": eventItem.level==="WARN"?"amber":"zinc"}>{eventItem.level || "INFO"}</Badge>
+                  <div>
+                    <p className="text-sm text-zinc-800 dark:text-zinc-100">{eventItem.message}</p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">{new Date(eventItem.created_at || eventItem.createdAt || Date.now()).toLocaleString()} · {eventItem.entity_type || eventItem.entityType}#{eventItem.entity_id || eventItem.entityId}</p>
+                  </div>
+                </li>
+              ))}
+              {items.length===0 && <p className="text-sm text-zinc-500 dark:text-zinc-400">No events yet</p>}
+            </ul>
+          }
+        </Card>
+      );
+    }
+
+    // -----------------------------
+    // Root
+    // -----------------------------
+    function App() {
+      const api = useApi();
+      const { dark, setDark } = useDarkInit();
+      const [toast, setToast] = useState([]); const idRef = useRef(1);
+      const pushToast = (toastItem)=> setToast((prevToasts) => [...prevToasts, { id:idRef.current++, ...toastItem }]);
+      const closeToast = (id)=> setToast((prevToasts) => prevToasts.filter((toastItem) => toastItem.id!==id));
+      const [refreshKey, setRefreshKey] = useState(0);
+      const refreshAll = ()=> setRefreshKey(k=>k+1);
+
+      return (
+        <div className="min-h-screen">
+          <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/70 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/70">
+            <div className="mx-auto w-full max-w-7xl px-4 py-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white dark:bg-white dark:text-zinc-900">Δ</div>
+                  <div>
+                    <h1 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">Dropship Control</h1>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">Amazon → eBay automation (Frontend)</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-zinc-500 dark:text-zinc-400">API: {api.baseUrl}</span>
+                  <Button variant="outline" onClick={()=>setDark(d => !d)}>{dark ? "Dark" : "Light"}</Button>
+                </div>
+              </div>
+            </div>
+          </header>
+
+          <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-6">
+            <section>
+              <ImportSection api={api} pushToast={pushToast} refreshAll={refreshAll} />
+            </section>
+            <section className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-2">
+              <ProductsSection key={`p-${refreshKey}`} api={api} />
+              <ListingsSection key={`l-${refreshKey}`} api={api} />
+            </section>
+            <section className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
+              <OrdersSection key={`o-${refreshKey}`} api={api} pushToast={pushToast} />
+              <JobsSection api={api} pushToast={pushToast} />
+              <EventsSection key={`e-${refreshKey}`} api={api} />
+            </section>
+          </main>
+
+          <footer className="mx-auto w-full max-w-7xl px-4 py-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
+            <p>Frontend-only · React + Tailwind. API base auto-detected.</p>
+          </footer>
+
+          <Toast toast={toast} onClose={closeToast} />
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
